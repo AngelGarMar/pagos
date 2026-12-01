@@ -27,7 +27,7 @@ public class Viaje {
     @NotNull
     private Integer usuarioId;
     @NotNull
-    private double costo;
+    private Double costo;
     @Enumerated(EnumType.STRING)
     private PagoStatus estatus;
     private Timestamp creado;

@@ -8,12 +8,14 @@ import com.transporte.pagos.entities.Pago;
 import com.transporte.pagos.entities.Tipo;
 import com.transporte.pagos.entities.Viaje;
 import com.transporte.pagos.enums.PagoStatus;
+import com.transporte.pagos.models.EventoViaje;
 import com.transporte.pagos.models.ResponseService;
 import com.transporte.pagos.repositories.PagoRepository;
 import com.transporte.pagos.repositories.TipoRepository;
 import com.transporte.pagos.repositories.ViajeRepository;
 import com.transporte.pagos.services.PagoService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -36,8 +38,14 @@ public class PagoServiceImpl implements PagoService {
     @Autowired
     private TipoRepository tipoRepository;
 
+    private final RabbitTemplate rabbitTemplate;
+
     @Value("${app.maintenance.createPago}")
     private boolean createPago;
+
+    public PagoServiceImpl(RabbitTemplate rabbitTemplate) {
+        this.rabbitTemplate = rabbitTemplate;
+    }
 
     @Override
     @Transactional
@@ -47,8 +55,8 @@ public class PagoServiceImpl implements PagoService {
             log.info("no se puede crear el pago");
             return new ResponseService(Constants.RESPONSE_TYPE_WARNING, Constants.CREATE_PAGO_DISABLED, null);
         }
-        log.info("se revisa que exista el id de viaje");
-        Optional<Viaje> viajeOptional = viajeRepository.findById(pagoRequest.getIdViaje());
+        log.info("se revisa que exista el id del viaje");
+        Optional<Viaje> viajeOptional = viajeRepository.findByViajeId(pagoRequest.getIdViaje());
         if (viajeOptional.isEmpty()) {
             log.info("no existe el viaje");
             return new ResponseService(Constants.RESPONSE_TYPE_ERROR, Constants.TRAVEL_UNKNOWN, null);
@@ -77,7 +85,9 @@ public class PagoServiceImpl implements PagoService {
             LocalDateTime dateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(viajeCancelled.getModificado().getTime()), ZoneId.systemDefault());
             DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss");
             response.setCreado(dateTime.format(formatter));
-            log.info("se lanza el mensaje de que el viaje se cancelo al microservicio de viajes"); ////////////////////////////////////////////////////////
+            log.info("se lanza el mensaje de que el viaje se cancelo al microservicio de viajes");
+            var pagoViaje = new EventoViaje(viaje.getViajeId(), viaje.getEstatus(), viaje.getCosto());
+            rabbitTemplate.convertAndSend("evento-pago", "viaje.cancelado", pagoViaje);
             log.info("se regresa el viaje cancelado");
             return new ResponseService(Constants.RESPONSE_TYPE_SUCCESS, Constants.TRAVEL_CANCELLED, response);
         }
@@ -100,7 +110,9 @@ public class PagoServiceImpl implements PagoService {
         viaje.setModificado(Timestamp.valueOf(LocalDateTime.now(ZoneId.of("America/Mexico_City"))));
         Viaje viajeSaved = viajeRepository.save(viaje);
         PagoResponse response = new PagoResponse(viajeSaved, pagoSaved);
-        log.info("se lanza el mensaje de que el pago se hizo al microservicio de viajes"); ////////////////////////////////////////////////////////////////
+        log.info("se lanza el mensaje de que el pago se hizo al microservicio de viajes");
+        var pagoViaje = new EventoViaje(pago.getViaje().getViajeId(), viajeSaved.getEstatus(), viaje.getCosto());
+        rabbitTemplate.convertAndSend("evento-pago", "viaje.pagado", pagoViaje);
         log.info("se regresa el viaje con el pago actualizado");
         return new ResponseService(Constants.RESPONSE_TYPE_SUCCESS, Constants.PAY_CREATED, response);
     }
